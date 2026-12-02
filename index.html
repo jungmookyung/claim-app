@@ -1919,21 +1919,45 @@ function pasteReply(){
   $('#pasteOk').onclick=go; $('#pasteNo').onclick=moClose;
   const c=$('#pasteClip'); if(c) c.onclick=async()=>{ try{ $('#pasteIn').value=await navigator.clipboard.readText(); go() }catch(e){ $('#pasteErr').textContent='복사한 내용을 읽지 못했어요. 칸을 길게 눌러 붙여넣으세요.' } };
 }
-// MK CRM [사고접수]로 열렸을 때 (#crm=) — 이름·생년월일(·휴대폰)만 받음. 주소창에서 바로 지우고 어디에도 안 남김
-//   주민번호 뒷자리는 CRM에 없으니 형이 직접, 또는 이 폰에 저장된 고객(PIN)에서 불러오기
+// MK CRM [사고접수]로 열렸을 때 — 주소창 # 은 열자마자 지우고 어디에도 안 남김
+//   #crmx= : 1회용 번호표(2분·1번)만 들고 옴 → CRM에서 이름·생년월일·주민번호(있으면)·휴대폰을 직접 받아옴(주소엔 이름·번호 없음)
+//   #crm=  : 예전 방식(이름·생년월일이 주소에 실림) — CRM 새 버전이 들어가기 전까지만 받아 줌
+const b64json=s=>{ let b=s.replace(/-/g,'+').replace(/_/g,'/'); while(b.length%4) b+='='; return JSON.parse(td.decode(fromB64(b))) };
 async function bootCRM(){
   const m=location.hash.match(/^#crm=([A-Za-z0-9_-]{4,600})$/); if(!m) return;
   history.replaceState(null,'',location.pathname+location.search);
-  let d; try{ let b=m[1].replace(/-/g,'+').replace(/_/g,'/'); while(b.length%4) b+='='; d=JSON.parse(td.decode(fromB64(b))) }catch(e){ return }
+  let d; try{ d=b64json(m[1]) }catch(e){ return }
+  crmFill(d);
+}
+// 번호표를 받아갈 수 있는 CRM 주소 모양: 테일스케일(테일넷 안) https 주소 · 시험용 이 기기 주소만 (실제 주소는 코드에 안 적음)
+const CRM_ORIGIN_OK=u=>/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/i.test(u)||/^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(u);
+async function bootCRMX(){
+  const m=location.hash.match(/^#crmx=([A-Za-z0-9_-]{10,600})$/); if(!m) return;
+  history.replaceState(null,'',location.pathname+location.search);
+  let u='', k=''; try{ const d=b64json(m[1]); u=String(d.u||''); k=String(d.k||'') }catch(e){ return }
+  if(!CRM_ORIGIN_OK(u)||!/^[A-Za-z0-9_-]{32,128}$/.test(k)){ custUI('MK CRM 연결 주소가 올바르지 않아요 — CRM에서 [사고접수]를 다시 눌러 주세요.'); return }
+  let d=null;
+  try{
+    const res=await fetch(u+'/api/claimx/take',{method:'POST',body:k,mode:'cors',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'});
+    if(res.ok) d=await res.json();
+  }catch(e){ d=null }
+  k='';
+  if(!d||!d.n){ custUI('MK CRM에서 못 받아왔어요 — 번호표는 2분 안에 1번만 써요. CRM에서 [사고접수]를 다시 눌러 주세요.'); return }
+  crmFill(d); d=null;
+}
+function crmFill(d){
   const name=String(d.n||'').replace(/[<>"']/g,'').trim().slice(0,20), birth=onlyDigits(d.b||'').slice(0,6), tel=onlyDigits(d.t||'').slice(0,11);
+  let rrn=onlyDigits(d.r||''); if(rrn.length!==13||rrn.slice(0,6)!==(birth||rrn.slice(0,6))) rrn='';
+  const rrnF=rrn?rrn.slice(0,6)+'-'+rrn.slice(6):'';
   if(!name) return;
   const fmtTel=t=>t.length===11?`${t.slice(0,3)}-${t.slice(3,7)}-${t.slice(7)}`:t.length===10?`${t.slice(0,3)}-${t.slice(3,6)}-${t.slice(6)}`:'';
   const fillPartial=()=>{
     const cur=collect().insured.name;
     if(cur&&cur!==name&&!confirm(`지금 입력 중인 내용(${cur})이 지워지고 ${name}님으로 바뀝니다. 계속할까요?`)) return;
     resetForm(); curCust=null;
-    $('#c_name').value=name; $('#c_rrn').value=birth.length===6?birth+'-':''; $('#c_tel').value=fmtTel(tel)||TEL_PREFIX; $('#same').checked=true;
+    $('#c_name').value=name; $('#c_rrn').value=rrnF||(birth.length===6?birth+'-':''); $('#c_tel').value=fmtTel(tel)||TEL_PREFIX; $('#same').checked=true;
     renderInsList(); renderFax(); render();
+    if(rrnF){ custUI(`MK CRM에서 ${name}님 이름·주민번호${tel?'·휴대폰':''}을 가져왔습니다.${tel?'':' 휴대폰만 넣으세요.'}`); return }
     custUI(`MK CRM에서 ${name}님 이름${birth?'·생년월일':''}${tel?'·휴대폰':''}을 가져왔습니다. 주민번호 뒷자리${tel?'':'·휴대폰'}만 넣으세요.`);
     const el=$('#c_rrn'); el.focus(); try{ el.setSelectionRange(el.value.length,el.value.length) }catch(_){}
   };
@@ -1941,12 +1965,14 @@ async function bootCRM(){
   if(!vaultRaw()){ fillPartial(); return }
   moOpen(`<h3>MK CRM에서 ${esc(name)}님</h3><p class="lead">이 폰에 저장된 고객이면 PIN으로 주민번호·휴대폰·계좌까지 한 번에 불러옵니다.<br>처음이면 이름·생년월일만 넣고, 다 쓴 뒤 [고객 저장]을 누르면 다음부터는 한 번에 됩니다.</p>
     <p class="mo-err" id="crmErr"></p>
-    <div class="mo-acts"><button id="crmPart">이름·생년월일만</button><button class="blue" id="crmVault">저장된 고객에서 불러오기</button></div>`);
+    <div class="mo-acts"><button id="crmPart">${rrnF?'CRM 값으로 채우기':'이름·생년월일만'}</button><button class="blue" id="crmVault">저장된 고객에서 불러오기</button></div>`);
   $('#crmPart').onclick=()=>{ moClose(); fillPartial() };
   $('#crmVault').onclick=async()=>{
     moClose(); if(!await unlock(false)){ fillPartial(); return }
     const hit=findSaved();
-    if(hit.length===1){ const cur=collect().insured.name; if(cur&&cur!==name&&!confirm(`지금 입력 중인 내용(${cur})이 지워지고 ${name}님으로 바뀝니다. 계속할까요?`)) return; applyCust(hit[0]); return }
+    if(hit.length===1){ const cur=collect().insured.name; if(cur&&cur!==name&&!confirm(`지금 입력 중인 내용(${cur})이 지워지고 ${name}님으로 바뀝니다. 계속할까요?`)) return; applyCust(hit[0]);
+      if(rrnF){ const el=$('#c_rrn'), have=onlyDigits(el.value); if(have.length<13){ el.value=rrnF; if($('#same').checked) syncSame(); render(); custUI(`${name}님을 불러오고 주민번호는 MK CRM 값으로 채웠습니다.`) } else if(have!==rrn) custUI(`⚠ ${name}님 저장된 주민번호와 MK CRM 값이 달라요 — 확인하세요.`) }
+      return }
     if(hit.length>1){ fillPartial(); custUI(`${name}님이 ${hit.length}명 저장돼 있어요 — [고객 불러오기]에서 골라 주세요.`); return }
     fillPartial(); custUI(`${name}님은 아직 저장 전이에요. 이름${birth?'·생년월일':''}만 넣었습니다 — 다 쓴 뒤 [고객 저장]을 누르면 다음부터 한 번에 불러옵니다.`);
   };
@@ -2048,7 +2074,8 @@ renderInsList(); renderFax(); renderAtts(); render(); custUI(); logRender();
 detectServer();
 bootReply();
 bootCRM();
-window.addEventListener('hashchange',()=>{ if(/^#crm=/.test(location.hash)) bootCRM() });
+bootCRMX();
+window.addEventListener('hashchange',()=>{ if(/^#crm=/.test(location.hash)) bootCRM(); if(/^#crmx=/.test(location.hash)) bootCRMX() });
 setInterval(refreshReqHash,1500);
 { const r=document.querySelector(`input[name="mfaxApp"][value="${mfaxPkg}"]`); if(r) r.checked=true; }
 $('#mfaxApp').addEventListener('change',e=>{ if(!MFAX_APPS[e.target.value]) return; mfaxPkg=e.target.value; try{ localStorage.setItem('claimMfaxPkg',mfaxPkg) }catch(_){} Object.keys(SP).forEach(refreshSP); });
