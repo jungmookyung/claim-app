@@ -22,8 +22,9 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET') return;
+  if (req.method !== 'GET') return;                          // MK CRM 번호표 받기(POST)도 여기서 그대로 통과
   const url = new URL(req.url);
+  if (/\.ts\.net$/i.test(url.hostname)) return;              // MK CRM(테일넷 주소)은 손대지 않음 — 저장·캐시 안 함
 
   if (url.origin === location.origin) {
     if (url.pathname.includes('/intake/')) return;           // 고객용 청구 접수 페이지는 이 앱과 별개라 손대지 않음

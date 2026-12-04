@@ -1920,7 +1920,8 @@ function pasteReply(){
   const c=$('#pasteClip'); if(c) c.onclick=async()=>{ try{ $('#pasteIn').value=await navigator.clipboard.readText(); go() }catch(e){ $('#pasteErr').textContent='복사한 내용을 읽지 못했어요. 칸을 길게 눌러 붙여넣으세요.' } };
 }
 // MK CRM [사고접수]로 열렸을 때 — 주소창 # 은 열자마자 지우고 어디에도 안 남김
-//   #crmx= : 1회용 번호표(2분·1번)만 들고 옴 → CRM에서 이름·생년월일·주민번호(있으면)·휴대폰을 직접 받아옴(주소엔 이름·번호 없음)
+//   #crmx= : 1회용 번호표(2분·1번)만 들고 옴 → CRM에서 이름·생년월일·주민번호(있으면)를 직접 받아옴(주소엔 이름·주민번호 없음)
+//            휴대폰은 CRM 서버가 안 가짐 → 폰 CRM 화면이 예전처럼 # 뒤에 같이 붙여 줌(t)
 //   #crm=  : 예전 방식(이름·생년월일이 주소에 실림) — CRM 새 버전이 들어가기 전까지만 받아 줌
 const b64json=s=>{ let b=s.replace(/-/g,'+').replace(/_/g,'/'); while(b.length%4) b+='='; return JSON.parse(td.decode(fromB64(b))) };
 async function bootCRM(){
@@ -1934,7 +1935,7 @@ const CRM_ORIGIN_OK=u=>/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/i.test(u)
 async function bootCRMX(){
   const m=location.hash.match(/^#crmx=([A-Za-z0-9_-]{10,600})$/); if(!m) return;
   history.replaceState(null,'',location.pathname+location.search);
-  let u='', k=''; try{ const d=b64json(m[1]); u=String(d.u||''); k=String(d.k||'') }catch(e){ return }
+  let u='', k='', t=''; try{ const d=b64json(m[1]); u=String(d.u||''); k=String(d.k||''); t=onlyDigits(String(d.t||'')).slice(0,11) }catch(e){ return }
   if(!CRM_ORIGIN_OK(u)||!/^[A-Za-z0-9_-]{32,128}$/.test(k)){ custUI('MK CRM 연결 주소가 올바르지 않아요 — CRM에서 [사고접수]를 다시 눌러 주세요.'); return }
   let d=null;
   try{
@@ -1942,7 +1943,8 @@ async function bootCRMX(){
     if(res.ok) d=await res.json();
   }catch(e){ d=null }
   k='';
-  if(!d||!d.n){ custUI('MK CRM에서 못 받아왔어요 — 번호표는 2분 안에 1번만 써요. CRM에서 [사고접수]를 다시 눌러 주세요.'); return }
+  if(!d||!d.n){ t=''; custUI('MK CRM에서 못 받아왔어요 — 번호표는 2분 안에 1번만 써요. CRM에서 [사고접수]를 다시 눌러 주세요.'); return }
+  if(/^01\d{8,9}$/.test(t)) d.t=t; t='';
   crmFill(d); d=null;
 }
 function crmFill(d){
