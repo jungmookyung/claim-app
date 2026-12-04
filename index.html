@@ -1271,26 +1271,32 @@ $('#preview').addEventListener('click',e=>{ const h=e.target.dataset.hero; if(h=
 // ======================================================================
 //  첨부 서류
 // ======================================================================
-function fileEntry(f){ return {name:f.name,type:f.type,file:f,url:f.type.startsWith('image/')?URL.createObjectURL(f):null, quad:null, bw:true, fixed:false, th:null, ver:0, busy:false, img:null} }
+function fileEntry(f){ return {name:f.name,type:f.type,file:f,url:f.type.startsWith('image/')?URL.createObjectURL(f):null, quad:null, kind:'', bw:true, fixed:false, th:null, ver:0, busy:false, img:null} }
 const fullQuad=im=>{ const w=im.naturalWidth||im.width, h=im.naturalHeight||im.height; return [[0,0],[w,0],[w,h],[0,h]] };
-async function makeThumb(a){ try{ const cv=DocFix.render(a.img,a.quad||fullQuad(a.img),{bw:a.bw,maxSide:200}); a.th=cv.toDataURL('image/jpeg',0.8) }catch(e){ a.th=null } }
-// 사진을 올리면: 서류 모서리 찾기 → 찾았으면 반듯하게, 못 찾으면 사진 전체 → 흑백 선명하게 (모두 폰 안에서)
+// 미리보기: 크게 편 뒤 작게 줄여야 글씨가 뭉개지지 않음
+async function makeThumb(a){ try{ const cv=DocFix.render(a.img,a.quad||fullQuad(a.img),{bw:a.bw,maxSide:520}), s=Math.min(1,130/Math.max(cv.width,cv.height));
+  const t=document.createElement('canvas'); t.width=Math.max(1,Math.round(cv.width*s)); t.height=Math.max(1,Math.round(cv.height*s));
+  const tx=t.getContext('2d'); tx.imageSmoothingEnabled=true; tx.imageSmoothingQuality='high'; tx.drawImage(cv,0,0,t.width,t.height); a.th=t.toDataURL('image/jpeg',0.85) }catch(e){ a.th=null } }
+// 사진을 올리면 자동으로: 서류 테두리 찾기 → 반듯하게 펴기 (테두리가 안 보이면 글줄 기울기만 바로잡기) → 흑백 선명하게 (모두 폰 안에서)
 async function autoFix(a,after){
-  if(!a.url||!window.DocFix) return;
+  if(!a.url||!window.DocFix){ a.busy=false; return after(); }
   a.busy=true; after();
-  try{ a.img=await loadImg(a.url); const r=DocFix.auto(a.img); a.conf=r.conf; a.fixed=r.conf>=0.5; a.quad=a.fixed?r.quad:null; await makeThumb(a) }catch(e){ a.img=null }
+  try{ a.img=await loadImg(a.url); await new Promise(r=>setTimeout(r,30));   // '정리 중…'이 먼저 보이게
+    const r=DocFix.auto(a.img); a.conf=r.conf; a.kind=r.kind; a.angle=r.angle||0; a.fixed=r.kind==='edge'; a.quad=r.kind==='full'?null:r.quad; await makeThumb(a) }catch(e){ a.img=null }
   a.busy=false; a.ver++; after();
 }
+let fixQ=Promise.resolve();   // 여러 장을 한꺼번에 골라도 한 장씩 차례로 정리
 const attsChanged=()=>{ renderAtts(); render() };
 $('#attIn').addEventListener('change',e=>{
-  for(const f of e.target.files){ if(/^image\/|application\/pdf/.test(f.type)){ const a=fileEntry(f); atts.push(a); autoFix(a,attsChanged) } }
+  for(const f of e.target.files){ if(/^image\/|application\/pdf/.test(f.type)){ const a=fileEntry(f); atts.push(a); if(a.url){ a.busy=true; fixQ=fixQ.then(()=>autoFix(a,attsChanged)) } } }
   e.target.value=''; renderAtts(); render();
 });
 function attMeta(a){
   if(!a.url) return 'PDF 그대로 붙음';
   if(a.busy) return '정리 중…';
   if(!a.img) return '사진을 읽지 못함 · 원본으로 붙음';
-  return `${a.fixed?'<b>반듯하게 폄</b>':'모서리 못 찾음 · 사진 전체'} · ${a.bw?'흑백 선명':'원본 색'}`;
+  const how=a.kind==='edge'||a.fixed?'<b>반듯하게 폄</b>':a.kind==='deskew'?`<b>반듯하게 폄</b> · 기울기 ${Math.abs(a.angle)}° 바로잡음`:'테두리 안 보임 · 사진 그대로';
+  return `${how} · ${a.bw?'흑백 선명':'원본 색'}`;
 }
 function renderAtts(){
   $('#attList').innerHTML=atts.map((a,i)=>`<div class="att">
@@ -1301,8 +1307,8 @@ function renderAtts(){
 $('#attList').addEventListener('click',async e=>{
   const fx=e.target.dataset.fix;
   if(fx!==undefined){ const a=atts[+fx]; if(!a||!a.img) return;
-    const res=await DocFix.editor(a.img,a.quad||fullQuad(a.img),{bw:a.bw}); if(!res) return;
-    a.quad=res.quad; a.bw=res.bw; a.fixed=true; a.ver++; await makeThumb(a); return attsChanged(); }
+    const res=await DocFix.editor(a.img,a.kind==='edge'&&a.quad?a.quad:fullQuad(a.img),{bw:a.bw}); if(!res) return;   // 기울기만 바로잡은 사진은 사진 전체에서 시작
+    a.quad=res.quad; a.bw=res.bw; a.fixed=true; a.kind='edge'; a.ver++; await makeThumb(a); return attsChanged(); }
   const up=e.target.dataset.up, del=e.target.dataset.del;
   if(up!==undefined){ const i=+up; [atts[i-1],atts[i]]=[atts[i],atts[i-1]]; }
   else if(del!==undefined){ const [a]=atts.splice(+del,1); if(a.url) URL.revokeObjectURL(a.url); }
